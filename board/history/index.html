@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sent messages</title>
+<style>
+  @font-face{font-family:Monocraft;src:url("/fonts/Monocraft-Regular.woff2") format("woff2");font-display:swap}
+  body{font-family:system-ui,sans-serif;max-width:440px;margin:0 auto;padding:16px;background:#10141c;color:#e8ecf3}
+  h1{font-family:Monocraft,system-ui,sans-serif;font-size:22px;margin:6px 0 14px}
+  .cap{font-size:13px;color:#9aa6b8;margin:16px 0 6px}
+  input[type=password]{width:100%;box-sizing:border-box;padding:12px;font-size:16px;
+       border-radius:10px;border:1px solid #2a3344;background:#1a2030;color:#e8ecf3}
+  .row{display:flex;gap:10px;margin-top:14px}
+  button{flex:1;padding:14px;font-size:17px;border:0;border-radius:10px;background:#3b82f6;color:#fff}
+  button:disabled{opacity:.6}
+  button.link{background:none;color:#ff9b9b;font-size:14px;padding:12px 0;flex:none}
+  .note{padding:10px;border-radius:10px;margin:12px 0;display:none}
+  .ok{background:#16351f;color:#a7f3c0}.bad{background:#3a2020;color:#ffb4b4}
+  .small{font-size:13px;color:#9aa6b8}
+  label.chk{display:flex;align-items:center;gap:8px;font-size:14px;color:#9aa6b8;margin-top:8px}
+  .hitem{background:#1a2030;border:1px solid #2a3344;border-radius:10px;padding:10px 12px;margin-top:8px}
+  .hmeta{font-size:12px;color:#9aa6b8;margin-bottom:4px}
+  .htext{white-space:pre-wrap;overflow-wrap:anywhere}
+  .hcount{font-size:13px;color:#9aa6b8;margin-top:18px}
+  a{color:#8ab4ff}
+</style>
+</head>
+<body>
+<h1>Sent messages</h1>
+<div class="small">Everything sent to the bus board through the website, newest first (the last 100).</div>
+
+<div id="note" class="note"></div>
+
+<div id="login">
+  <div class="cap">Password</div>
+  <input type="password" id="pw" autocomplete="current-password">
+  <label class="chk"><input type="checkbox" id="remember"> remember on this device</label>
+  <div class="row"><button id="show">Show messages</button></div>
+</div>
+
+<div id="hcount" class="hcount"></div>
+<div id="hlist"></div>
+<div class="row" id="tools" style="display:none">
+  <button id="reload">Refresh</button>
+</div>
+<button id="delh" class="link" style="display:none">Delete history</button>
+
+<p class="small"><a href="../">&larr; Send a message</a></p>
+
+<script>
+/* ===== the same Worker address as on the send page ===== */
+const WORKER_URL = "https://busboard.ayoub-dabbabi.workers.dev";
+/* ======================================================== */
+
+const $ = (id) => document.getElementById(id);
+const PW_KEY = "busboard_history_pw";
+const BUTTONS = ["show", "reload", "delh"];
+
+function show(msg, good) {
+  const n = $("note");
+  n.textContent = msg;
+  n.className = "note " + (good ? "ok" : "bad");
+  n.style.display = "block";
+}
+function hideNote() { $("note").style.display = "none"; }
+
+/* sends {password, ...} to the Worker; gives back its answer, or null */
+async function call(path) {
+  if (!$("pw").value) { show("Type the password first.", false); $("pw").focus(); return null; }
+  BUTTONS.forEach((b) => ($(b).disabled = true));
+  try {
+    const r = await fetch(WORKER_URL + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: $("pw").value }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok) {
+      try {
+        if ($("remember").checked) localStorage.setItem(PW_KEY, $("pw").value);
+        else localStorage.removeItem(PW_KEY);
+      } catch (e) {}
+      return j;
+    }
+    if (r.status === 401) {                     /* wrong (or changed) password: ask again */
+      try { localStorage.removeItem(PW_KEY); } catch (e) {}
+      $("login").style.display = "block";
+    }
+    show(j.error || ("Something went wrong (" + r.status + ")"), false);
+  } catch (e) {
+    show("Could not reach the board relay. Check your internet (and ALLOWED_ORIGIN on Cloudflare).", false);
+  } finally {
+    BUTTONS.forEach((b) => ($(b).disabled = false));
+  }
+  return null;
+}
+
+function when(iso) {
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  return d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short",
+                                       year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+function render(list) {
+  const box = $("hlist");
+  box.textContent = "";
+  $("hcount").textContent = list.length
+    ? list.length + (list.length === 1 ? " message" : " messages")
+    : "No messages saved yet.";
+  for (const m of list) {
+    const item = document.createElement("div"); item.className = "hitem";
+    const meta = document.createElement("div"); meta.className = "hmeta";
+    meta.textContent = when(m.time) + "  \u00b7  " + (m.from || "no name");
+    const text = document.createElement("div"); text.className = "htext";
+    text.textContent = m.text;                    /* as text, never as HTML */
+    item.append(meta, text);
+    box.append(item);
+  }
+  $("tools").style.display = "flex";
+  $("delh").style.display = list.length ? "inline-block" : "none";
+}
+async function load() {
+  const j = await call("/history");
+  if (!j) return;
+  hideNote();
+  $("login").style.display = "none";             /* logged in: hide the password box */
+  render(Array.isArray(j.messages) ? j.messages : []);
+}
+
+$("show").onclick = load;
+$("reload").onclick = load;
+$("pw").addEventListener("keydown", (e) => { if (e.key === "Enter") load(); });
+$("delh").onclick = async () => {
+  if (!confirm("Delete all saved messages? This can't be undone.")) return;
+  if (await call("/history/clear")) { render([]); show("History deleted.", true); }
+};
+
+try {
+  const saved = localStorage.getItem(PW_KEY);
+  if (saved) { $("pw").value = saved; $("remember").checked = true; load(); }
+} catch (e) {}
+</script>
+</body>
+</html>
