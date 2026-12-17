@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Bus board message</title>
+<style>
+  @font-face{font-family:Monocraft;src:url("/fonts/Monocraft-Regular.woff2") format("woff2");font-display:swap}
+  body{font-family:system-ui,sans-serif;max-width:440px;margin:0 auto;padding:16px;background:#10141c;color:#e8ecf3}
+  h1{font-family:Monocraft,system-ui,sans-serif;font-size:22px;margin:6px 0 14px}
+  .lcd{background:#1f45c9;color:#eef3ff;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:17px;
+       line-height:1.35;padding:10px 12px;border-radius:8px;white-space:pre;border:6px solid #1a1f2a;
+       letter-spacing:1px;overflow:hidden}
+  .cap{font-size:13px;color:#9aa6b8;margin:16px 0 6px}
+  textarea,input[type=text],input[type=password]{width:100%;box-sizing:border-box;padding:12px;font-size:16px;
+       border-radius:10px;border:1px solid #2a3344;background:#1a2030;color:#e8ecf3}
+  textarea{height:110px;resize:vertical}
+  .row{display:flex;gap:10px;margin-top:14px}
+  button{flex:1;padding:14px;font-size:17px;border:0;border-radius:10px;background:#3b82f6;color:#fff}
+  button.g{background:#2a3344;flex:0 0 32%}
+  button:disabled{opacity:.6}
+  .note{padding:10px;border-radius:10px;margin:12px 0;display:none}
+  .ok{background:#16351f;color:#a7f3c0}.bad{background:#3a2020;color:#ffb4b4}
+  .small{font-size:13px;color:#9aa6b8}
+  label.chk{display:flex;align-items:center;gap:8px;font-size:14px;color:#9aa6b8;margin-top:8px}
+</style>
+</head>
+<body>
+<h1>Bus board message</h1>
+<div class="small">Sends a message to the little screen at home, from anywhere.</div>
+
+<div id="note" class="note"></div>
+
+<div class="cap">Password</div>
+<input type="password" id="pw" autocomplete="current-password">
+<label class="chk"><input type="checkbox" id="remember"> remember on this device</label>
+
+<div class="cap">Your message (up to 200 letters)</div>
+<textarea id="t" maxlength="200" placeholder="Good night Sophie :3"></textarea>
+
+<div class="cap">Your name (optional)</div>
+<input type="text" id="f" maxlength="12">
+
+<div class="cap">Preview:</div>
+<div class="lcd" id="pre"></div>
+<div class="small">Longer texts scroll on the screen. Letters like &auml; become ae, emoji are left out.
+It shows up within about 15 seconds.</div>
+
+<div class="row">
+  <button id="send">Send to the screen</button>
+  <button id="clear" class="g">Clear</button>
+</div>
+
+<script>
+/* ===== CHANGE THIS: your Worker address from the Cloudflare dashboard ===== */
+const WORKER_URL = "https://busboard.ayoub-dabbabi.workers.dev";
+/* ========================================================================== */
+
+const $ = (id) => document.getElementById(id);
+
+/* the same cleaning the board does, so the preview matches the screen */
+function lcd(s) {
+  return s.replace(/\u00e4/g, "ae").replace(/\u00f6/g, "oe").replace(/\u00fc/g, "ue")
+    .replace(/\u00c4/g, "Ae").replace(/\u00d6/g, "Oe").replace(/\u00dc/g, "Ue").replace(/\u00df/g, "ss")
+    .replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"')
+    .replace(/[^\x20-\x7e]/g, "").replace(/\s+/g, " ").trim();
+}
+function wrap(s) {
+  const L = []; let c = "";
+  for (let x of s.split(" ")) {
+    while (x.length > 16) { if (c) { L.push(c); c = ""; } L.push(x.slice(0, 16)); x = x.slice(16); }
+    if (!x) continue;
+    if (!c) c = x; else if (c.length + 1 + x.length <= 16) c += " " + x; else { L.push(c); c = x; }
+  }
+  if (c) L.push(c);
+  return L;
+}
+function preview() {
+  const t = lcd($("t").value), f = lcd($("f").value);
+  const head = f ? ("From " + f + ":").slice(0, 16) : "Message:";
+  const lines = t ? [head].concat(wrap(t)) : ["(no message)"];
+  $("pre").textContent = (lines[0] || "") + "\n" + (lines[1] || "") + (lines.length > 2 ? "  ..." : "");
+}
+function show(msg, good) {
+  const n = $("note");
+  n.textContent = msg;
+  n.className = "note " + (good ? "ok" : "bad");
+  n.style.display = "block";
+}
+async function post(path, data) {
+  if (WORKER_URL.includes("YOUR-NAME")) { show("Set WORKER_URL in this page first (see SETUP.md).", false); return; }
+  if (!$("pw").value) { show("Type the password first.", false); $("pw").focus(); return; }
+  $("send").disabled = $("clear").disabled = true;
+  try {
+    const r = await fetch(WORKER_URL + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: $("pw").value, ...data }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.ok) {
+      try {
+        if ($("remember").checked) localStorage.setItem("busboard_pw", $("pw").value);
+        else localStorage.removeItem("busboard_pw");
+      } catch (e) {}
+      if (path === "/message") { show("Sent! It shows up on the screen within about 15 seconds.", true); $("t").value = ""; preview(); }
+      else show("Cleared.", true);
+    } else {
+      show(j.error || ("Something went wrong (" + r.status + ")"), false);
+    }
+  } catch (e) {
+    show("Could not reach the board relay. Check WORKER_URL and your internet.", false);
+  } finally {
+    $("send").disabled = $("clear").disabled = false;
+  }
+}
+
+$("t").oninput = $("f").oninput = preview;
+$("send").onclick = () => post("/message", { text: $("t").value, from: $("f").value });
+$("clear").onclick = () => post("/clear", {});
+try {
+  const saved = localStorage.getItem("busboard_pw");
+  if (saved) { $("pw").value = saved; $("remember").checked = true; }
+  $("f").value = localStorage.getItem("busboard_from") || "";
+  $("f").addEventListener("change", () => localStorage.setItem("busboard_from", $("f").value));
+} catch (e) {}
+preview();
+</script>
+</body>
+</html>
