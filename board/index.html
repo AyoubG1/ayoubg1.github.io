@@ -23,13 +23,6 @@
   .note{padding:10px;border-radius:10px;margin:12px 0;display:none}
   .ok{background:#16351f;color:#a7f3c0}.bad{background:#3a2020;color:#ffb4b4}
   .small{font-size:13px;color:#9aa6b8}
-  .hitem{background:#1a2030;border:1px solid #2a3344;border-radius:10px;padding:10px 12px;margin-top:8px}
-  .hmeta{font-size:12px;color:#9aa6b8;margin-bottom:4px}
-  .htext{white-space:pre-wrap;overflow-wrap:anywhere}
-  .hcount{font-size:13px;color:#9aa6b8;margin-top:10px}
-  button.h{background:#2a3344}
-  button.link{background:none;color:#ff9b9b;font-size:14px;padding:12px 0;flex:none}
-  hr{border:0;border-top:1px solid #2a3344;margin:26px 0 4px}
   label.chk{display:flex;align-items:center;gap:8px;font-size:14px;color:#9aa6b8;margin-top:8px}
 </style>
 </head>
@@ -58,13 +51,6 @@ It shows up within about 15 seconds.</div>
   <button id="send">Send to the screen</button>
   <button id="clear" class="g">Clear</button>
 </div>
-
-<hr>
-<div class="cap">Sent messages (the last 100, uses the password above)</div>
-<div class="row"><button id="showh" class="h">Show all messages</button></div>
-<div id="hcount" class="hcount"></div>
-<div id="hlist"></div>
-<button id="delh" class="link" style="display:none">Delete history</button>
 
 <script>
 /* ===== CHANGE THIS: your Worker address from the Cloudflare dashboard ===== */
@@ -103,7 +89,7 @@ function show(msg, good) {
   n.style.display = "block";
   n.scrollIntoView({ block: "nearest" });
 }
-const BUTTONS = ["send", "clear", "showh", "delh"];
+const BUTTONS = ["send", "clear"];
 
 /* sends {password, ...data} to the Worker; gives back its answer, or null */
 async function call(path, data) {
@@ -133,57 +119,14 @@ async function call(path, data) {
   return null;
 }
 
-/* ----- the list of sent messages ----- */
-let histOpen = false;
-function when(iso) {
-  const d = new Date(iso);
-  if (isNaN(d)) return "";
-  return d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-}
-function renderHistory(list) {
-  const box = $("hlist");
-  box.textContent = "";
-  $("hcount").textContent = list.length ? list.length + (list.length === 1 ? " message" : " messages") + ", newest first"
-                                        : "No messages saved yet.";
-  for (const m of list) {
-    const item = document.createElement("div"); item.className = "hitem";
-    const meta = document.createElement("div"); meta.className = "hmeta";
-    meta.textContent = when(m.time) + "  \u00b7  " + (m.from || "no name");
-    const text = document.createElement("div"); text.className = "htext";
-    text.textContent = m.text;
-    item.append(meta, text);
-    box.append(item);
-  }
-  $("delh").style.display = list.length ? "inline-block" : "none";
-}
-async function loadHistory() {
-  const j = await call("/history", {});
-  if (!j) return;
-  histOpen = true;
-  $("showh").textContent = "Hide messages";
-  renderHistory(Array.isArray(j.messages) ? j.messages : []);
-}
-function hideHistory() {
-  histOpen = false;
-  $("showh").textContent = "Show all messages";
-  $("hlist").textContent = ""; $("hcount").textContent = "";
-  $("delh").style.display = "none";
-}
-
 $("t").oninput = $("f").oninput = preview;
 $("send").onclick = async () => {
   const j = await call("/message", { text: $("t").value, from: $("f").value });
   if (!j) return;
   show("Sent! It shows up on the screen within about 15 seconds.", true);
   $("t").value = ""; preview();
-  if (histOpen) loadHistory();
 };
 $("clear").onclick = async () => { if (await call("/clear", {})) show("Cleared.", true); };
-$("showh").onclick = () => (histOpen ? hideHistory() : loadHistory());
-$("delh").onclick = async () => {
-  if (!confirm("Delete all saved messages? This can't be undone.")) return;
-  if (await call("/history/clear", {})) { renderHistory([]); show("History deleted.", true); }
-};
 try {
   const saved = localStorage.getItem("busboard_pw");
   if (saved) { $("pw").value = saved; $("remember").checked = true; }
